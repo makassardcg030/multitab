@@ -1,1 +1,39 @@
-
+name: Build APK
+on:
+  push:
+    paths: ['Multitab.zip']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Ekstrak
+        run: unzip -q Multitab.zip -d src
+      - name: Build
+        working-directory: src
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          export KEYSTORE_PATH="$RUNNER_TEMP/release.p12"
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+      - name: Rilis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VC=$(grep -oP 'versionCode \K\d+' src/app/build.gradle)
+          VN=$(grep -oP "versionName '\K[^']+" src/app/build.gradle)
+          cp src/app/build/outputs/apk/release/app-release.apk MultiTab.apk
+          SHA=$(sha256sum MultiTab.apk | cut -d' ' -f1)
+          echo "$SHA  MultiTab.apk" > MultiTab.apk.sha256
+          printf '{"versionCode":%s,"versionName":"%s","apkUrl":"https://github.com/%s/releases/download/v%s/MultiTab.apk","sha256":"%s"}\n' "$VC" "$VN" "$GITHUB_REPOSITORY" "$VN" "$SHA" > update.json
+          gh release create "v$VN" MultiTab.apk MultiTab.apk.sha256 update.json --title "Multi Tab $VN" --latest
